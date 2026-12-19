@@ -11,7 +11,11 @@ export async function getSegmentsByVideoID(
     return await new Promise<SegmentResponse>((resolve) => {
         chrome.runtime.sendMessage(
             { message: "getSegments", videoID, ignoreCache },
-            (response: { response?: SegmentResponse }) => resolve(response?.response ?? { segments: null, status: -1 })
+            (response: { response?: SegmentResponse }) => {
+                const result = response?.response ?? { segments: null, status: -1 };
+                if (result.aiStatus) console.debug(`[BSB-AI] ${videoID}: ${result.aiStatus}`);
+                resolve(result);
+            }
         );
     });
 }

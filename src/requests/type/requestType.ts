@@ -29,6 +29,8 @@ export interface SegmentResponse {
     /** Original candidates retained independently of category, display and action filters. */
     rawSegments?: SponsorTime[];
     status: number;
+    /** Local-mode diagnostics: where the segments came from / why AI did not run. */
+    aiStatus?: string;
 }
 
 export type LabelBlock = Record<BVID, Category>;

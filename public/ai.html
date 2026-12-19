@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI 广告识别设置</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f7f9; --card:#fff; --fg:#1d2129; --muted:#6b7280; --line:#e5e7eb; --accent:#00a1d6; --ok:#16a34a; --bad:#dc2626; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16181d; --card:#1f2229; --fg:#e5e7eb; --muted:#9ca3af; --line:#2f333b; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif; }
+  main { max-width:860px; margin:24px auto; padding:0 16px; }
+  h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:16px; margin:0 0 12px; }
+  .sub { color:var(--muted); margin:0 0 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  label.row { display:grid; grid-template-columns:140px 1fr; gap:10px; align-items:center; margin:8px 0; }
+  input[type=text], input[type=password], input[type=number], select { width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:transparent; color:var(--fg); font:inherit; }
+  .check { display:flex; gap:8px; align-items:center; margin:6px 0; }
+  button { padding:6px 14px; border-radius:6px; border:1px solid var(--line); background:transparent; color:var(--fg); cursor:pointer; font:inherit; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.5; cursor:default; }
+  .actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; align-items:center; }
+  .hint { color:var(--muted); font-size:12px; }
+  .msg { font-size:13px; } .ok { color:var(--ok); } .bad { color:var(--bad); }
+  pre { background:rgba(127,127,127,.08); border-radius:6px; padding:10px; overflow:auto; max-height:320px; font-size:12px; white-space:pre-wrap; word-break:break-all; }
+  table { width:100%; border-collapse:collapse; font-size:12px; } th, td { border-bottom:1px solid var(--line); padding:4px 6px; text-align:left; vertical-align:top; }
+  .summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; margin:12px 0; }
+  .stat { border:1px solid var(--line); border-radius:8px; padding:8px 10px; } .stat b { display:block; font-size:18px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>AI 广告识别</h1>
+  <p class="sub">本地数据库里没有片段的视频，会用 UP 主章节、简介时间戳和（可选）大模型读字幕来识别广告。结果按视频缓存在本机。</p>
+
+  <section class="card">
+    <h2>识别设置</h2>
+    <div class="check"><input type="checkbox" id="freeSignals"><label for="freeSignals">免费信号：UP 主标注的广告章节、简介里的“05:30 恰饭”时间戳（不花钱）</label></div>
+    <div class="check"><input type="checkbox" id="enabled"><label for="enabled">用大模型分析字幕（需要 API Key，按调用计费）</label></div>
+    <label class="row"><span>服务商预设</span>
+      <select id="preset">
+        <option value="">— 选择后自动填地址 —</option>
+        <option value="https://api.deepseek.com/v1|deepseek-v4-flash">DeepSeek（v4-flash，快，推荐）</option>
+        <option value="https://api.deepseek.com/v1|deepseek-v4-pro">DeepSeek（v4-pro，慢一些）</option>
+        <option value="https://dashscope.aliyuncs.com/compatible-mode/v1|qwen-plus">阿里云百炼（通义千问）</option>
+        <option value="https://api.moonshot.cn/v1|moonshot-v1-8k">Moonshot（Kimi）</option>
+        <option value="https://open.bigmodel.cn/api/paas/v4|glm-4-flash">智谱 GLM</option>
+        <option value="https://api.openai.com/v1|gpt-4o-mini">OpenAI</option>
+        <option value="http://localhost:11434/v1|qwen2.5:7b">本地 Ollama</option>
+      </select>
+    </label>
+    <label class="row"><span>API 地址</span><input type="text" id="baseUrl" placeholder="https://api.deepseek.com/v1"></label>
+    <label class="row"><span>API Key</span><input type="password" id="apiKey" autocomplete="off" placeholder="只保存在本机 chrome.storage.local"></label>
+    <label class="row"><span>模型名</span><input type="text" id="model" placeholder="deepseek-v4-flash"></label>
+    <label class="row"><span>最低置信度</span><input type="number" id="minConfidence" min="0" max="1" step="0.05"></label>
+    <p class="hint">任何兼容 OpenAI <code>/chat/completions</code> 的服务都可以。模型名以服务商文档为准。保存时会请求访问该 API 地址的权限。</p>
+    <div class="actions">
+      <button class="primary" id="save">保存</button>
+      <button id="clearCache">清除识别缓存</button>
+      <span class="msg" id="saveMsg"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>单个视频测试</h2>
+    <label class="row"><span>视频链接或 BV 号</span><input type="text" id="testVideo" placeholder="https://www.bilibili.com/video/BV...?p=1"></label>
+    <div class="actions"><button id="runTest">识别（不走缓存）</button><span class="msg" id="testMsg"></span></div>
+    <pre id="testOut" hidden></pre>
+  </section>
+
+  <section class="card">
+    <h2>准确率评估</h2>
+    <p class="hint">用归档数据库里人工标注过广告的视频（随机抽样）跑一遍识别，对比人工标注。会调用大模型，每个视频一次。</p>
+    <label class="row"><span>抽样数量</span><input type="number" id="evalCount" min="1" max="60" value="20"></label>
+    <div class="actions"><button id="runEval">开始评估</button><button id="stopEval" disabled>停止</button><span class="msg" id="evalMsg"></span></div>
+    <div class="summary" id="evalSummary"></div>
+    <table id="evalTable" hidden><thead><tr><th>视频</th><th>人工标注</th><th>识别结果</th><th>判定</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section class="card">
+    <h2>最近一次自动识别</h2>
+    <pre id="lastRun">（还没有）</pre>
+  </section>
+</main>
+<script src="js/aiSettings.js"></script>
+</body>
+</html>

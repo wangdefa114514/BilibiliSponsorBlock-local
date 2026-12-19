@@ -99,6 +99,7 @@ module.exports = env => {
             options: path.join(__dirname, srcDir + 'options.ts'),
             help: path.join(__dirname, srcDir + 'help.ts'),
             permissions: path.join(__dirname, srcDir + 'permissions.ts'),
+            aiSettings: path.join(__dirname, srcDir + 'ai/settingsPage.ts'),
         },
         output: {
             path: path.join(__dirname, '../dist/js'),

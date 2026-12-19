@@ -83,19 +83,67 @@ export const serverRouter = new ServerRouter({
         }),
 });
 
+// ---- Local database mode -------------------------------------------------
+// The official server was shut down (2026-12-04). Segment lookups are answered
+// from the bundled archive in /localdb/<2 hex>.json; every other server call
+// fails fast instead of waiting on a dead host.
+const LOCAL_HASH_ENDPOINT = /^\/api\/(skipSegments|videoLabels)\/([0-9a-f]{4})(?:\?.*)?$/i;
+type LocalShard = Record<string, Array<{ videoID: string; segments: Array<{ actionType: string; votes?: number; locked?: number }> }>>;
+const localShardCache = new Map<string, Promise<LocalShard>>();
+
+function loadLocalShard(shard: string): Promise<LocalShard> {
+    let pending = localShardCache.get(shard);
+    if (!pending) {
+        pending = fetch(chrome.runtime.getURL(`localdb/${shard}.json`))
+            .then((r) => (r.ok ? (r.json() as Promise<LocalShard>) : {}))
+            .catch(() => ({}));
+        localShardCache.set(shard, pending);
+        // keep memory bounded: drop the oldest shard beyond 32
+        if (localShardCache.size > 32) {
+            localShardCache.delete(localShardCache.keys().next().value);
+        }
+    }
+    return pending;
+}
+
+async function localAPI(type: string, endpoint: string): Promise<FetchResponse> {
+    const match = type.toUpperCase() === "GET" ? LOCAL_HASH_ENDPOINT.exec(endpoint) : null;
+    if (!match) {
+        return { responseText: "Local database mode: server unavailable", status: 503, ok: false };
+    }
+    const prefix = match[2].toLowerCase();
+    const shard = await loadLocalShard(prefix.slice(0, 2));
+    let videos = shard[prefix] ?? [];
+    if (match[1] === "videoLabels") {
+        videos = videos
+            .map((v) => ({
+                ...v,
+                // the label shown is segments[0]: put the best-supported full-video label first
+                segments: v.segments
+                    .filter((s) => s.actionType === "full")
+                    .sort((a, b) => (b.locked ?? 0) - (a.locked ?? 0) || (b.votes ?? 0) - (a.votes ?? 0)),
+            }))
+            .filter((v) => v.segments.length > 0);
+    }
+    if (videos.length === 0) {
+        return { responseText: "Not Found", status: 404, ok: false };
+    }
+    return { responseText: JSON.stringify(videos), status: 200, ok: true };
+}
+
+/**
+ * All server calls go through here. In local mode only segment / label lookups are answered
+ * (from the bundled database); the remaining parameters are kept for call-site compatibility.
+ */
 export async function callAPI(
     type: string,
     endpoint: string,
-    extraRequestData: Record<string, unknown> = {},
-    skipServerCache: boolean = false,
-    headers: Record<string, string> = {},
-    clientOptions: RequestClientOptions = {}
+    /* eslint-disable @typescript-eslint/no-unused-vars */
+    _extraRequestData: Record<string, unknown> = {},
+    _skipServerCache: boolean = false,
+    _headers: Record<string, string> = {},
+    _clientOptions: RequestClientOptions = {}
+    /* eslint-enable @typescript-eslint/no-unused-vars */
 ): Promise<FetchResponse> {
-    if (skipServerCache) {
-        headers = { ...headers };
-        headers["X-SKIP-CACHE"] = "1";
-        headers["cache-control"] = "no-cache";
-    }
-
-    return serverRouter.request(type, endpoint, extraRequestData, headers, clientOptions);
+    return localAPI(type, endpoint);
 }

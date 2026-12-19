@@ -46,43 +46,56 @@ test("请求超时不会误报成响应大小错误", async () => {
     })).rejects.toThrow();
 });
 
-test("clientOptions 不进入请求体或请求头，原有缓存参数继续生效", async () => {
-    const fetchMock = jest.fn().mockResolvedValue(new Response('{"enabled":true}'));
-    global.fetch = fetchMock;
-    const body = { userID: "test" };
-    await callAPI("POST", "/api/settings", body, true, { "X-Test": "header" }, {
-        maxResponseBytes: 128,
-        retry: false,
-        recordFailure: false,
-        validateResponse: (response) => response.ok,
-    });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0]).toBe("https://primary.test/api/settings");
-    expect(fetchMock.mock.calls[0][1]).toMatchObject({
-        method: "POST",
-        body: JSON.stringify(body),
-        headers: {
-            "X-Test": "header", "X-SKIP-CACHE": "1", "cache-control": "no-cache",
-            "Content-Type": "application/json", "X-EXT-VERSION": "test",
-        },
-    });
-    expect(Object.keys(fetchMock.mock.calls[0][1].headers).sort()).toEqual([
-        "Content-Type", "X-EXT-VERSION", "X-SKIP-CACHE", "X-Test", "cache-control",
-    ]);
-});
+describe("本地数据库模式", () => {
+    const shard = {
+        abcd: [
+            {
+                videoID: "BV1xx411c7mD",
+                segments: [
+                    { segment: [10, 20], cid: "1", UUID: "u1", category: "sponsor", actionType: "skip", votes: 3, locked: 0 },
+                    { segment: [0, 0], cid: "1", UUID: "u2", category: "selfpromo", actionType: "full", votes: 1, locked: 0 },
+                    { segment: [0, 0], cid: "1", UUID: "u3", category: "sponsor", actionType: "full", votes: 9, locked: 0 },
+                ],
+            },
+        ],
+    };
 
-test("GET 查询参数只包含请求数据", async () => {
-    const fetchMock = jest.fn().mockResolvedValue(new Response("valid"));
-    global.fetch = fetchMock;
-    await callAPI("GET", "/api/query", { userID: "test" }, false, {}, {
-        retry: true,
-        recordFailure: false,
-        maxResponseBytes: 16,
-        validateResponse: (response) => response.responseText === "valid",
+    beforeEach(() => {
+        (global as unknown as { chrome: { runtime: object } }).chrome.runtime = {
+            getManifest: () => ({ version: "test" }),
+            getURL: (path: string) => `chrome-extension://test/${path}`,
+        };
     });
-    expect(fetchMock.mock.calls[0][0]).toBe("https://primary.test/api/query?userID=test");
-    expect(fetchMock.mock.calls[0][1].body).toBeNull();
-    expect(fetchMock.mock.calls[0][1].headers).toEqual({});
+
+    test("片段查询从打包的分片文件读取，不访问服务器", async () => {
+        const fetchMock = jest.fn().mockResolvedValue(new Response(JSON.stringify(shard)));
+        global.fetch = fetchMock;
+        const response = await callAPI("GET", "/api/skipSegments/abcd");
+        expect(fetchMock).toHaveBeenCalledWith("chrome-extension://test/localdb/ab.json");
+        expect(response.status).toBe(200);
+        expect(JSON.parse(response.responseText)[0].segments).toHaveLength(3);
+    });
+
+    test("整视频标签只返回 full 片段，票数高的排在前面", async () => {
+        // a different shard file (cd.json): shards are cached per file for the worker's lifetime
+        global.fetch = jest.fn().mockResolvedValue(new Response(JSON.stringify({ cdef: shard.abcd })));
+        const response = await callAPI("GET", "/api/videoLabels/cdef");
+        const segments = JSON.parse(response.responseText)[0].segments;
+        expect(segments.map((s) => s.UUID)).toEqual(["u3", "u2"]);
+    });
+
+    test("分片里没有的前缀返回 404", async () => {
+        global.fetch = jest.fn().mockResolvedValue(new Response("{}"));
+        expect((await callAPI("GET", "/api/skipSegments/ffff")).status).toBe(404);
+    });
+
+    test("其他接口立即失败，不发出网络请求", async () => {
+        const fetchMock = jest.fn();
+        global.fetch = fetchMock;
+        const response = await callAPI("POST", "/api/skipSegments", { userID: "test" });
+        expect(response).toMatchObject({ ok: false, status: 503 });
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
 });
 
 test("Retry-After is returned to CID cooldown handling", async () => {
